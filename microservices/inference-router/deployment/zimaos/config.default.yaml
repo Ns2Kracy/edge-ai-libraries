@@ -1,0 +1,67 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Default Inference Router configuration for ZimaOS.
+# Stored in persistent writable storage (default: /DATA/AppData/inference-router/config.yaml).
+# You can edit this file directly or manage providers/policies/strategies via the Web UI
+# at http://<zimaos-ip>:8000 .
+
+log_level: "INFO"
+
+# Providers Configuration
+# Starts with an empty provider list so the service & Web UI come up cleanly on first boot.
+# Add providers via the Web UI ("Providers" page) or uncomment/edit an example below.
+providers: []
+  # Example 1: Local OpenAI-compatible backend (vLLM / Ollama / OpenVINO Model Server)
+  # - name: "local"
+  #   type: "hosted_vllm"
+  #   model: "Qwen/Qwen3.5-9B"
+  #   enabled: true
+  #   fallback: true
+  #   metadata:
+  #     labels: ["local", "planning", "data-analysis"]
+  #     cost: 0
+  #     performance: 0.85
+  #     capability:
+  #       complexity: 0.75
+  #   settings:
+  #     endpoint: "http://127.0.0.1:5000/v1"
+  #     timeout: 300.0
+  #     auth:
+  #       scheme: "none"
+  #       api_key: null
+  #       custom_headers: {}
+  #
+  # Example 2: Cloud provider (set OPENAI_API_KEY in /DATA/AppData/inference-router/.env)
+  # - name: "cloud"
+  #   type: "openai"
+  #   model: "gpt-4o"
+  #   enabled: true
+  #   metadata:
+  #     labels: ["cloud"]
+  #     cost: 1.0
+  #     performance: 0.95
+  #     capability:
+  #       complexity: 0.95
+  #   settings:
+  #     endpoint: "https://api.openai.com/v1"
+  #     timeout: 120.0
+  #     auth:
+  #       scheme: "bearer"
+  #       api_key: "${OPENAI_API_KEY}"
+  #       custom_headers: {}
+
+plugins:
+  prerouting: []
+  postrouting: []
+  postresponse: []
+
+routing:
+  # Built-in policies live in policy.yaml next to this file:
+  # Balanced, CostFirst, PerformanceFirst, ModelBased (requires OpenVINO profile + model)
+  policy: "Balanced"
+
+telemetry:
+  backend: "memory"
+  enabled: true
+  file_path: null

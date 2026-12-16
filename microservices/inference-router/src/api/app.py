@@ -11,10 +11,10 @@ import traceback
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from src.api.body_limit import DEFAULT_MAX_REQUEST_BYTES, BodySizeLimitMiddleware
 from src.api.concurrency import (
@@ -35,6 +35,46 @@ def _sanitize_validation_errors(errors: list[object]) -> list[object]:
     return json.loads(json.dumps(errors, default=str))
 
 
+def _api_info_payload() -> dict[str, object]:
+    """Metadata returned by the API discovery endpoint."""
+    return {
+        "name": "Inference Router API",
+        "version": "0.1.0",
+        "status": "running",
+        "endpoints": {
+            "health": "/health",
+            "chat": "/v1/chat/completions",
+            "models": "/v1/models",
+            "metrics": "/v1/metrics",
+            "config": "/v1/config",
+            "routing": "/v1/routing",
+            "providers": "/v1/providers",
+            "policies": "/v1/policies",
+            "strategies": "/v1/strategies",
+            "audio_transcriptions": "/v1/audio/transcriptions",
+            "audio_speech": "/v1/audio/speech",
+            "embeddings": "/v1/embeddings",
+            "rerank": "/v1/rerank",
+            "ocr": "/v1/ocr",
+        },
+    }
+
+
+def _resolve_ui_dir(ui_dir: Optional[Path]) -> tuple[Optional[Path], Optional[Path]]:
+    """Validate an optional static Web UI directory containing ``index.html``."""
+    if ui_dir is None:
+        return None, None
+    resolved_ui = Path(ui_dir).expanduser().resolve()
+    index_html = resolved_ui / "index.html"
+    if not index_html.is_file():
+        logger.warning(
+            "GATEWAY_UI_DIR=%s does not contain index.html; running in API-only mode",
+            ui_dir,
+        )
+        return None, None
+    return resolved_ui, index_html
+
+
 def create_app(
     router: RouterOrchestrator,
     config: RouterConfig,
@@ -46,6 +86,7 @@ def create_app(
     verbose: bool = False,
     verbose_full: bool = False,
     log_dir: Optional[Path] = None,
+    ui_dir: Optional[Path] = None,
 ) -> FastAPI:
     """
     Create FastAPI application with configured middleware and routes.
@@ -62,6 +103,9 @@ def create_app(
         verbose_full: When ``True``, endpoints additionally log raw request bodies.
         log_dir: When set, endpoints additionally append verbose dumps to
             ``<log_dir>/gateway.log`` and per-request log files.
+        ui_dir: Optional directory containing the built Vue SPA (``index.html``
+            and ``assets/``). When provided, FastAPI serves the Web UI directly
+            on the same port (single-process mode, e.g. ZimaOS ``.raw``).
 
     Returns:
         FastAPI application instance
@@ -71,6 +115,8 @@ def create_app(
         description="A pluggable inference router for chat completion requests",
         version="0.1.0",
     )
+
+    ui_root, ui_index = _resolve_ui_dir(ui_dir)
 
     # Store router + diagnostic settings on app state for use by endpoints.
     app.state.router = router
@@ -82,6 +128,7 @@ def create_app(
     app.state.verbose = verbose
     app.state.verbose_full = verbose_full
     app.state.log_dir = log_dir
+    app.state.ui_dir = ui_root
 
     # Apply concurrency limit. The guard reads this via module state, so it
     # must be set before any endpoint depends on it.
@@ -144,30 +191,22 @@ def create_app(
     app.include_router(v1_policy_router.router, prefix="/v1")
     app.include_router(v1_strategy_router.router, prefix="/v1")
 
-    # Root path — advertises the public endpoints.
-    @app.get("/")
-    async def root():
-        return {
-            "name": "Inference Router API",
-            "version": "0.1.0",
-            "status": "running",
-            "endpoints": {
-                "health": "/health",
-                "chat": "/v1/chat/completions",
-                "models": "/v1/models",
-                "metrics": "/v1/metrics",
-                "config": "/v1/config",
-                "routing": "/v1/routing",
-                "providers": "/v1/providers",
-                "policies": "/v1/policies",
-                "strategies": "/v1/strategies",
-                "audio_transcriptions": "/v1/audio/transcriptions",
-                "audio_speech": "/v1/audio/speech",
-                "embeddings": "/v1/embeddings",
-                "rerank": "/v1/rerank",
-                "ocr": "/v1/ocr",
-            },
-        }
+    # Root path — serves the embedded Web UI when configured, otherwise
+    # advertises the public API endpoints (and keeps API discovery at /api).
+    if ui_root is not None and ui_index is not None:
+        logger.info("Serving embedded Web UI from %s", ui_root)
+
+        @app.get("/api")
+        async def api_info():
+            return _api_info_payload()
+
+        @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+        async def ui_root_index():
+            return FileResponse(ui_index, headers={"Cache-Control": "no-cache"})
+    else:
+        @app.get("/")
+        async def root():
+            return _api_info_payload()
 
     # Health check endpoint with concurrency status.
     @app.get("/health")
@@ -244,6 +283,39 @@ def create_app(
             status_code=500,
             content={"error": {"message": "Internal server error", "type": type(exc).__name__}},
         )
+
+    # SPA static assets and client-side route fallback. Registered last so API
+    # endpoints (/v1/*, /health, /api, /docs, /redoc, /openapi.json) always
+    # take precedence.
+    if ui_root is not None and ui_index is not None:
+        reserved_prefixes = ("v1", "health", "api")
+
+        @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+        async def serve_embedded_ui(full_path: str):
+            first_segment = full_path.split("/", 1)[0]
+            if first_segment in reserved_prefixes:
+                raise HTTPException(status_code=404, detail="Not Found")
+
+            candidate = (ui_root / full_path).resolve()
+            try:
+                within_root = candidate.is_relative_to(ui_root)
+            except ValueError:
+                within_root = False
+            if not within_root:
+                raise HTTPException(status_code=404, detail="Not Found")
+
+            if candidate.is_file():
+                cache_control = (
+                    "public, max-age=31536000, immutable"
+                    if full_path.startswith("assets/")
+                    else "no-cache"
+                )
+                return FileResponse(candidate, headers={"Cache-Control": cache_control})
+
+            if full_path.startswith("assets/"):
+                raise HTTPException(status_code=404, detail="Not Found")
+
+            return FileResponse(ui_index, headers={"Cache-Control": "no-cache"})
 
     logger.info(f"Created FastAPI app with {len(app.routes)} routes")
     return app

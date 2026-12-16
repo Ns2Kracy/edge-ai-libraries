@@ -133,6 +133,8 @@ def build_app() -> FastAPI:
     max_request_bytes = int(
         os.environ.get("GATEWAY_MAX_REQUEST_BYTES") or DEFAULT_MAX_REQUEST_BYTES
     )
+    ui_dir_env = os.environ.get("GATEWAY_UI_DIR", "").strip()
+    ui_dir = Path(ui_dir_env) if ui_dir_env else None
     app = create_app(
         router,
         config,
@@ -143,6 +145,7 @@ def build_app() -> FastAPI:
         verbose=verbose,
         verbose_full=verbose_full,
         log_dir=log_dir,
+        ui_dir=ui_dir,
     )
 
     @app.on_event("startup")
@@ -242,6 +245,11 @@ def _parse_args() -> argparse.Namespace:
             "set GATEWAY_MAX_CONCURRENCY to override)"
         ),
     )
+    parser.add_argument(
+        "--ui-dir",
+        default=os.environ.get("GATEWAY_UI_DIR") or None,
+        help="Optional directory containing the built Vue SPA (or set GATEWAY_UI_DIR)",
+    )
     return parser.parse_args()
 
 
@@ -257,6 +265,8 @@ def cli_main() -> None:
         os.environ["GATEWAY_VERBOSE_FULL"] = "1"
     if args.save_logs_to:
         os.environ["GATEWAY_LOG_DIR"] = args.save_logs_to
+    if args.ui_dir:
+        os.environ["GATEWAY_UI_DIR"] = args.ui_dir
     os.environ["GATEWAY_MAX_CONCURRENCY"] = str(args.max_concurrency)
     os.environ["GATEWAY_CONFIG"] = args.config
 

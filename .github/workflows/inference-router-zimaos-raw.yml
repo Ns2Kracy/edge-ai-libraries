@@ -1,0 +1,419 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: Inference Router ZimaOS Raw Package
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "zimaos-v*"
+      - "inference-router-zimaos-*"
+    paths:
+      - "microservices/inference-router/**"
+      - "libraries/adaptive-token-compressor/**"
+      - ".github/workflows/inference-router-zimaos-raw.yml"
+  pull_request:
+    paths:
+      - "microservices/inference-router/**"
+      - "libraries/adaptive-token-compressor/**"
+      - ".github/workflows/inference-router-zimaos-raw.yml"
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Package profile ('all' builds ov + ov-cpu + lite)"
+        type: choice
+        default: "ov"
+        options:
+          - "ov"
+          - "lite"
+          - "ov-cpu"
+          - "ov-gpu"
+          - "all"
+      python_mode:
+        description: "Python runtime strategy"
+        type: choice
+        default: "bundled"
+        options:
+          - "bundled"
+          - "host"
+      python_version:
+        description: "Target Python minor version"
+        type: choice
+        default: "3.13"
+        options:
+          - "3.13"
+          - "3.12"
+          - "3.11"
+      with_ui:
+        description: "Embed built Vue Web UI into FastAPI (single port)"
+        type: boolean
+        default: true
+      module_name:
+        description: "ZimaOS module name stem (single-profile builds)"
+        type: string
+        default: "inference_router"
+      create_release:
+        description: "Publish a GitHub Release with built .raw and .sha256 assets"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag when create_release=true (e.g. zimaos-v2026.3.0)"
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  plan:
+    name: Plan build matrix
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      python_mode: ${{ steps.resolve.outputs.python_mode }}
+      python_version: ${{ steps.resolve.outputs.python_version }}
+      with_ui: ${{ steps.resolve.outputs.with_ui }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+    steps:
+      - name: Resolve build matrix and options
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_PROFILE: ${{ inputs.profile }}
+          INPUT_PYTHON_MODE: ${{ inputs.python_mode }}
+          INPUT_PYTHON_VERSION: ${{ inputs.python_version }}
+          INPUT_WITH_UI: ${{ inputs.with_ui }}
+          INPUT_MODULE_NAME: ${{ inputs.module_name }}
+          INPUT_CREATE_RELEASE: ${{ inputs.create_release }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import re
+
+          event = os.environ["EVENT_NAME"]
+          ref_type = os.environ["REF_TYPE"]
+          ref_name = os.environ["REF_NAME"]
+
+          if event == "workflow_dispatch":
+              profile = os.environ["INPUT_PROFILE"] or "ov"
+              python_mode = os.environ["INPUT_PYTHON_MODE"] or "bundled"
+              python_version = os.environ["INPUT_PYTHON_VERSION"] or "3.13"
+              with_ui = "true" if os.environ["INPUT_WITH_UI"].lower() == "true" else "false"
+              module_name = os.environ["INPUT_MODULE_NAME"] or "inference_router"
+              create_release = os.environ["INPUT_CREATE_RELEASE"].lower() == "true"
+              release_tag = os.environ["INPUT_RELEASE_TAG"].strip()
+              if create_release and not release_tag:
+                  raise SystemExit("release_tag is required when create_release=true")
+          elif ref_type == "tag":
+              profile = "all"
+              python_mode = "bundled"
+              python_version = "3.13"
+              with_ui = "true"
+              module_name = "inference_router"
+              release_tag = ref_name
+          else:
+              profile = "ov"
+              python_mode = "bundled"
+              python_version = "3.13"
+              with_ui = "true"
+              module_name = "inference_router"
+              release_tag = ""
+
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", module_name):
+              raise SystemExit(f"Invalid module_name: {module_name!r}")
+
+          if profile == "all":
+              # Each variant gets a distinct module stem matching its internal
+              # extension-release.<name> so every GitHub Release asset passes
+              # zpkg validation directly without renaming.
+              matrix = [
+                  {"profile": "ov", "module_name": "inference_router"},
+                  {"profile": "ov-cpu", "module_name": "inference_router_cpu"},
+                  {"profile": "lite", "module_name": "inference_router_lite"},
+              ]
+          else:
+              matrix = [{"profile": profile, "module_name": module_name}]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"matrix={json.dumps(matrix)}\n")
+              fh.write(f"python_mode={python_mode}\n")
+              fh.write(f"python_version={python_version}\n")
+              fh.write(f"with_ui={with_ui}\n")
+              fh.write(f"release_tag={release_tag}\n")
+          PYEOF
+
+  unit-tests:
+    name: Router API & embedded UI unit tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Validate ZimaOS scripts syntax
+        run: |
+          sh -n microservices/inference-router/deployment/zimaos/inference-router-launcher.sh
+          bash -n microservices/inference-router/scripts/build_zimaos_raw.sh
+          bash -n microservices/inference-router/scripts/verify_zimaos_raw.sh
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv and test dependencies
+        run: |
+          python3 -m pip install --no-cache-dir uv
+          uv venv /tmp/ir-test-venv --python 3.13
+          uv pip install --python /tmp/ir-test-venv/bin/python \
+            -e "microservices/inference-router[dev]" \
+            -e "libraries/adaptive-token-compressor" \
+            "numpy>=1.26"
+
+      - name: Run unit tests
+        working-directory: microservices/inference-router
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+        run: |
+          /tmp/ir-test-venv/bin/pytest \
+            tests/unit/test_ui_serving.py \
+            tests/unit/test_api_protocol_contract.py \
+            tests/unit/test_api_behavior_contract.py \
+            tests/unit/test_config_endpoint.py \
+            tests/unit/test_policy_endpoint.py \
+            tests/unit/test_provider_endpoint.py \
+            tests/unit/test_strategy_endpoint.py
+
+  build-raw:
+    name: Build ZimaOS .raw (${{ matrix.profile }})
+    needs:
+      - plan
+      - unit-tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install SquashFS and archive tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends squashfs-tools binutils
+
+      - name: Set up Node.js 22 (for Web UI)
+        if: needs.plan.outputs.with_ui == 'true'
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: microservices/inference-router/ui/package-lock.json
+
+      - name: Set up Python and uv
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ needs.plan.outputs.python_version }}
+
+      - name: Install uv
+        run: python3 -m pip install --no-cache-dir uv
+
+      - name: Build and structurally verify .raw package
+        env:
+          PROFILE: ${{ matrix.profile }}
+          MODULE_NAME: ${{ matrix.module_name }}
+          PYTHON_MODE: ${{ needs.plan.outputs.python_mode }}
+          PYTHON_VERSION: ${{ needs.plan.outputs.python_version }}
+          WITH_UI: ${{ needs.plan.outputs.with_ui }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [[ "$WITH_UI" != "true" ]]; then
+            EXTRA_ARGS+=(--no-ui)
+          fi
+          bash microservices/inference-router/scripts/build_zimaos_raw.sh \
+            --profile "$PROFILE" \
+            --name "$MODULE_NAME" \
+            --python-mode "$PYTHON_MODE" \
+            --python-version "$PYTHON_VERSION" \
+            --out-dir "dist/zimaos/${PROFILE}" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Live Linux x86_64 runtime smoke test on unpacked .raw
+        env:
+          PROFILE: ${{ matrix.profile }}
+          MODULE_NAME: ${{ matrix.module_name }}
+          PYTHON_MODE: ${{ needs.plan.outputs.python_mode }}
+          WITH_UI: ${{ needs.plan.outputs.with_ui }}
+        run: |
+          set -euo pipefail
+          RAW_PATH="dist/zimaos/${PROFILE}/${MODULE_NAME}.raw"
+          SMOKE_ROOT="$(mktemp -d)"
+          trap 'kill "${SRV_PID:-}" 2>/dev/null || true; rm -rf "$SMOKE_ROOT"' EXIT
+
+          unsquashfs -d "$SMOKE_ROOT/root" "$RAW_PATH" >/dev/null
+          mkdir -p "$SMOKE_ROOT/workspace"
+
+          export IR_EXT_LIB_DIR="$SMOKE_ROOT/root/usr/lib/inference-router"
+          export IR_EXT_SHARE_DIR="$SMOKE_ROOT/root/usr/share/inference-router"
+          export GATEWAY_WORKSPACE="$SMOKE_ROOT/workspace"
+          export IR_BIND_HOST="127.0.0.1"
+          export ROUTER_PORT="18080"
+
+          if [[ "$PYTHON_MODE" == "host" ]]; then
+            export IR_PYTHON="$(command -v python3)"
+          fi
+
+          # 1. Verify launcher --info and workspace seeding
+          "$SMOKE_ROOT/root/usr/bin/inference-router" --info
+
+          # 2. For OpenVINO profiles, verify pruned OpenVINO + tokenizers import cleanly
+          if [[ "$PROFILE" != "lite" ]]; then
+            PY_BIN="${IR_PYTHON:-$IR_EXT_LIB_DIR/python/bin/python3}"
+            PYTHONPATH="$IR_EXT_LIB_DIR/site-packages" PYTHONNOUSERSITE=1 \
+              "$PY_BIN" -c "
+          import openvino as ov, openvino_tokenizers
+          core = ov.Core()
+          print('OpenVINO version:', ov.__version__, 'devices:', core.available_devices)
+          assert 'CPU' in core.available_devices
+          "
+          fi
+
+          # 3. Start the real unpacked server and probe HTTP endpoints
+          "$SMOKE_ROOT/root/usr/bin/inference-router" >"$SMOKE_ROOT/server.log" 2>&1 &
+          SRV_PID=$!
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          HEALTH="$(curl -fsS http://127.0.0.1:18080/health)"
+          echo "Health: $HEALTH"
+          echo "$HEALTH" | grep -q '"status":"healthy"'
+
+          curl -fsS http://127.0.0.1:18080/v1/models | grep -q '"object":"list"'
+          curl -fsS http://127.0.0.1:18080/v1/providers >/dev/null
+          curl -fsS http://127.0.0.1:18080/v1/policies >/dev/null
+          curl -fsS http://127.0.0.1:18080/v1/strategies >/dev/null
+
+          if [[ "$WITH_UI" == "true" ]]; then
+            ROOT_HTML="$(curl -fsS http://127.0.0.1:18080/)"
+            echo "$ROOT_HTML" | grep -qi '<!doctype html'
+            curl -fsS http://127.0.0.1:18080/overview | grep -qi '<!doctype html'
+            curl -fsS http://127.0.0.1:18080/api | grep -q '"Inference Router API"'
+          else
+            curl -fsS http://127.0.0.1:18080/ | grep -q '"Inference Router API"'
+          fi
+          echo "Live Linux x86_64 smoke test PASSED!"
+
+      - name: Write job summary
+        env:
+          PROFILE: ${{ matrix.profile }}
+          MODULE_NAME: ${{ matrix.module_name }}
+          PYTHON_MODE: ${{ needs.plan.outputs.python_mode }}
+        run: |
+          RAW_FILE="dist/zimaos/${PROFILE}/${MODULE_NAME}.raw"
+          SHA_FILE="${RAW_FILE}.sha256"
+          SIZE="$(ls -lh "$RAW_FILE" | awk '{print $5}')"
+          SHA="$(awk '{print $1}' "$SHA_FILE")"
+          {
+            echo "### ZimaOS \`.raw\` Build (${PROFILE})"
+            echo ""
+            echo "| File | Profile | Python Mode | Size | SHA-256 |"
+            echo "| --- | --- | --- | --- | --- |"
+            echo "| \`${MODULE_NAME}.raw\` | \`${PROFILE}\` | \`${PYTHON_MODE}\` | ${SIZE} | \`${SHA}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload .raw package artifact
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: zimaos-raw-${{ matrix.profile }}-${{ matrix.module_name }}
+          path: |
+            dist/zimaos/${{ matrix.profile }}/${{ matrix.module_name }}.raw
+            dist/zimaos/${{ matrix.profile }}/${{ matrix.module_name }}.raw.sha256
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs:
+      - plan
+      - build-raw
+    if: >-
+      startsWith(github.ref, 'refs/tags/') ||
+      (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download built .raw artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p release-assets
+          gh run download "$RUN_ID" --repo "$REPO" --pattern 'zimaos-raw-*' --dir release-staging
+          find release-staging -type f \( -name '*.raw' -o -name '*.raw.sha256' \) -exec mv {} release-assets/ \;
+          (cd release-assets && sha256sum *.raw > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$(mktemp)"
+          cat > "$NOTES_FILE" <<'EOF'
+          ## ZimaOS `.raw` Packages (Inference Router)
+
+          Native `systemd-sysext` / `zpkg` SquashFS (`gzip`) packages for ZimaOS `x86_64` (FastAPI API + embedded Vue Web UI on port `8000`).
+
+          ### Install on ZimaOS
+          ```bash
+          sudo zpkg install /tmp/inference_router.raw
+          sudo systemctl daemon-reload
+          sudo systemctl enable --now inference-router.service
+          ```
+          Then open `http://<zimaos-ip>:8000` in your browser. Persistent config and logs live under `/DATA/AppData/inference-router/`.
+
+          ### Checksums
+          ```text
+          EOF
+          cat release-assets/SHA256SUMS.txt >> "$NOTES_FILE"
+          printf '```\n' >> "$NOTES_FILE"
+
+          if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --repo "$REPO" --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/* \
+              --repo "$REPO" \
+              --target "$TARGET_SHA" \
+              --title "Inference Router ZimaOS ${RELEASE_TAG}" \
+              --notes-file "$NOTES_FILE"
+          fi

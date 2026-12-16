@@ -1,0 +1,14 @@
+# Python build & cache artifacts
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime workspace & UI build artifacts
+workspace/
+ui/dist/
+ui/node_modules/
