@@ -268,7 +268,16 @@ jobs:
           set -euo pipefail
           RAW_PATH="dist/zimaos/${PROFILE}/${MODULE_NAME}.raw"
           SMOKE_ROOT="$(mktemp -d)"
-          trap 'kill "${SRV_PID:-}" 2>/dev/null || true; rm -rf "$SMOKE_ROOT"' EXIT
+          cleanup_smoke() {
+            rc=$?
+            if [[ "$rc" -ne 0 && -f "$SMOKE_ROOT/server.log" ]]; then
+              echo "--- Server log (smoke test failure) ---"
+              cat "$SMOKE_ROOT/server.log"
+            fi
+            kill "${SRV_PID:-}" 2>/dev/null || true
+            rm -rf "$SMOKE_ROOT"
+          }
+          trap cleanup_smoke EXIT
 
           unsquashfs -d "$SMOKE_ROOT/root" "$RAW_PATH" >/dev/null
           mkdir -p "$SMOKE_ROOT/workspace"

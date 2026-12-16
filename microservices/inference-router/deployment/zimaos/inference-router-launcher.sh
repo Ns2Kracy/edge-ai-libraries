@@ -30,9 +30,12 @@ else
 fi
 
 # ---- Load workspace .env safely (POSIX sh, CRLF-tolerant, no eval) ----
+# Precedence: caller / systemd Environment= > workspace .env > script defaults.
+# Later lines inside .env override earlier lines of .env.
 load_env_file() {
     env_file="$1"
     [ -f "$env_file" ] || return 0
+    caller_keys=" $(env | awk -F= '{print $1}' | tr '\n' ' ') "
     while IFS= read -r raw_line || [ -n "$raw_line" ]; do
         # Strip trailing CR from Windows/SMB edits.
         line="$(printf '%s' "$raw_line" | tr -d '\r')"
@@ -54,6 +57,10 @@ load_env_file() {
         # Validate POSIX identifier.
         case "$key" in
             '' | [0-9]* | *[!A-Za-z0-9_]*) continue ;;
+        esac
+        # Preserve variables already set by the caller / systemd unit.
+        case "$caller_keys" in
+            *" $key "*) continue ;;
         esac
         # Strip matching outer single or double quotes.
         case "$val" in
