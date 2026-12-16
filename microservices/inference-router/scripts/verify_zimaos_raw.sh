@@ -110,7 +110,8 @@ BAD_TOP="$(awk '
 if [[ -z "$BAD_TOP" ]]; then
     ok "All files live under /usr or /opt (systemd-sysext compliant)"
 else
-    fail "Found files outside /usr or /opt: $(echo "$BAD_TOP" | head -n 5 | tr '\n' ' ')"
+    BAD_SAMPLE="$(printf '%s\n' "$BAD_TOP" | awk 'NR<=5 {printf "%s ", $0}')"
+    fail "Found files outside /usr or /opt: ${BAD_SAMPLE}"
 fi
 
 # Check required paths
@@ -156,7 +157,14 @@ else
 fi
 
 # 5. Extract and check ELF architecture of native binaries/extensions (Linux x86_64 only!)
-ELF_CANDIDATES="$(grep -E '^squashfs-root/usr/lib/inference-router/(python/bin/python3\.[0-9]+|site-packages/.*\.so(\.[0-9]+)*)$' "$LIST_FILE" | head -n 15 | sed 's|^squashfs-root/||')"
+# Avoid piping grep into head under `set -o pipefail` (GNU grep exits on SIGPIPE).
+ELF_CANDIDATES="$(awk '
+    /^squashfs-root\/usr\/lib\/inference-router\/(python\/bin\/python3\.[0-9]+|site-packages\/.*\.so(\.[0-9]+)*)$/ {
+        sub(/^squashfs-root\//, "")
+        print
+        if (++n >= 15) exit
+    }
+' "$LIST_FILE")"
 if [[ -n "$ELF_CANDIDATES" ]]; then
     ELF_DIR="$TMP_VERIFY/elfs"
     # shellcheck disable=SC2086

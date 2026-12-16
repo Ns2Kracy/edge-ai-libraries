@@ -217,7 +217,7 @@ if [[ "$PYTHON_MODE" == "bundled" ]]; then
             --no-bin \
             "cpython-${PYTHON_VERSION}-linux-x86_64-gnu"
 
-        PY_EXTRACTED="$(find "$PY_DL_DIR" -mindepth 1 -maxdepth 1 -type d -name "cpython-${PYTHON_VERSION}*" | head -n 1)"
+        PY_EXTRACTED="$(find "$PY_DL_DIR" -mindepth 1 -maxdepth 1 -type d -name "cpython-${PYTHON_VERSION}*" -print -quit)"
     fi
     if [[ -z "$PY_EXTRACTED" || ! -x "$PY_EXTRACTED/bin/python3" ]]; then
         echo "Error: failed to locate extracted Linux Python" >&2
