@@ -177,6 +177,7 @@ mkdir -p \
     "$RAW_ROOT/usr/bin" \
     "$RAW_ROOT/usr/lib/extension-release.d" \
     "$RAW_ROOT/usr/lib/systemd/system/multi-user.target.wants" \
+    "$RAW_ROOT/usr/share/casaos/modules" \
     "$EXT_LIB" \
     "$SITE_PACKAGES" \
     "$EXT_SHARE/defaults/prompts"
@@ -543,6 +544,19 @@ EOF
 
 GIT_SHA="$(git -C "$PROJECT_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 APP_VERSION="$("$HOST_PYTHON" -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('$PROJECT_ROOT/pyproject.toml').read_text())['project']['version'])")"
+
+# ZimaOS zpkg / AppManagement module descriptor (required by `zpkg install` and `zpkg list`)
+cat > "$RAW_ROOT/usr/share/casaos/modules/${MODULE_NAME}.json" <<EOF
+{
+  "name": "${MODULE_NAME}",
+  "version": "${APP_VERSION}",
+  "services": [
+    {
+      "name": "inference-router.service"
+    }
+  ]
+}
+EOF
 cat > "$EXT_LIB/BUILD_INFO" <<EOF
 module=${MODULE_NAME}
 version=${APP_VERSION}

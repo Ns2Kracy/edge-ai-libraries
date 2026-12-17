@@ -118,6 +118,7 @@ fi
 REQUIRED_PATHS=(
     "squashfs-root/usr/bin/inference-router"
     "squashfs-root/usr/lib/extension-release.d/extension-release.${MODULE_NAME}"
+    "squashfs-root/usr/share/casaos/modules/${MODULE_NAME}.json"
     "squashfs-root/usr/lib/systemd/system/inference-router.service"
     "squashfs-root/usr/lib/systemd/system/multi-user.target.wants/inference-router.service"
     "squashfs-root/usr/lib/inference-router/site-packages/src/main.py"
@@ -138,6 +139,7 @@ done
 EXTRACT_DIR="$TMP_VERIFY/ext"
 unsquashfs -d "$EXTRACT_DIR" "$RAW_FILE" \
     "usr/lib/extension-release.d/extension-release.${MODULE_NAME}" \
+    "usr/share/casaos/modules/${MODULE_NAME}.json" \
     "usr/bin/inference-router" \
     "usr/lib/systemd/system/inference-router.service" \
     "usr/lib/inference-router/BUILD_INFO" >/dev/null 2>&1 || true
@@ -147,6 +149,13 @@ if [[ -f "$EXT_REL" ]] && grep -q '^ID=_any$' "$EXT_REL" && grep -q '^ARCHITECTU
     ok "extension-release.${MODULE_NAME} declares ID=_any and ARCHITECTURE=x86-64"
 else
     fail "extension-release.${MODULE_NAME} missing ID=_any or ARCHITECTURE=x86-64"
+fi
+
+MOD_JSON="$EXTRACT_DIR/usr/share/casaos/modules/${MODULE_NAME}.json"
+if [[ -f "$MOD_JSON" ]] && "$HOST_PYTHON" -c "import json, sys; d=json.load(open(sys.argv[1])); assert d['name']==sys.argv[2] and any(s['name']=='inference-router.service' for s in d.get('services', []))" "$MOD_JSON" "$MODULE_NAME" 2>/dev/null; then
+    ok "zpkg module descriptor ${MODULE_NAME}.json is valid and registers inference-router.service"
+else
+    fail "zpkg module descriptor ${MODULE_NAME}.json missing or invalid"
 fi
 
 LAUNCHER="$EXTRACT_DIR/usr/bin/inference-router"

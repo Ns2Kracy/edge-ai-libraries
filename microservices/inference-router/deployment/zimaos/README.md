@@ -36,6 +36,9 @@ and port, without Docker or dependency on other AI `.raw` packages).
   - SquashFS 4.0 compressed with `gzip -Xcompression-level 9 -b 1M -all-root -no-xattrs`.
   - Contains `usr/lib/extension-release.d/extension-release.<module_name>` with
     `ID=_any` and `ARCHITECTURE=x86-64` (survives ZimaOS minor OTA updates).
+  - Contains `usr/share/casaos/modules/<module_name>.json` declaring `name`,
+    `version`, and `services: [{"name": "inference-router.service"}]` (required
+    by ZimaOS `zpkg install` / `zpkg list`).
   - Registers `usr/lib/systemd/system/inference-router.service` and enables it
     via `multi-user.target.wants/`.
 
