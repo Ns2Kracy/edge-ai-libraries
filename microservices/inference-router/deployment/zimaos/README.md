@@ -93,19 +93,7 @@ Outputs are written to `dist/zimaos/inference_router.raw` and
 `dist/zimaos/inference_router.raw.sha256`, and verified automatically with
 `scripts/verify_zimaos_raw.sh`.
 
-### Option 2: Linux Container Build (CI / `ov-gpu` Profile)
-
-Run from the repository root (`edge-ai-libraries/`):
-
-```bash
-docker build \
-  -f microservices/inference-router/deployment/zimaos/Dockerfile.builder \
-  --build-arg PROFILE=ov \
-  --output type=local,dest=./microservices/inference-router/dist/zimaos \
-  .
-```
-
-### Option 3: GitHub Actions (Automated Build, Live Linux Smoke Test & Release)
+### Option 2: GitHub Actions (Automated Build, Live Linux Smoke Test & Release)
 
 The workflow [`.github/workflows/inference-router-zimaos-raw.yml`](../../../../.github/workflows/inference-router-zimaos-raw.yml) automates unit tests, `.raw` packaging, `verify_zimaos_raw.sh` checks, and a **live Linux `x86_64` smoke test** (unpacks the built `.raw`, verifies OpenVINO import, starts `/usr/bin/inference-router`, and probes `/health`, `/v1/*`, and the embedded UI):
 
